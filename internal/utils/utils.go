@@ -30,9 +30,11 @@ import (
 )
 
 const (
-	CloudProviderAWS    = "aws"
-	CloudProviderAzure  = "azure"
-	CloudProviderGoogle = "google"
+	CloudProviderAWS               = "aws"
+	CloudProviderAzure             = "azure"
+	CloudProviderGoogle            = "google"
+	GoogleWorkloadIdentity         = "workload_identity"
+	GoogleServiceAccountAnnotation = "iam.gke.io/gcp-service-account"
 )
 
 // CredentialProviderRequest is the request sent by the kubelet.
@@ -368,6 +370,26 @@ func ValidateJfrogProviderConfig(config Provider, cloudProvider string) error {
 			return fmt.Errorf("ERROR in JFrog Credentials provider, environment variables missing: azure_app_client_id, azure_tenant_id, azure_app_audience, azure_nodepool_client_id, jfrog_oidc_provider_name")
 		}
 	case CloudProviderGoogle:
+		method := GetEnvVarValue(config.Env, "google_auth_method")
+		if method != "" && method != GoogleWorkloadIdentity {
+			return fmt.Errorf("google_auth_method must be workload_identity or omitted")
+		}
+		if method == GoogleWorkloadIdentity {
+			if GetEnvVarValue(config.Env, "jfrog_oidc_provider_name") == "" || GetEnvVarValue(config.Env, "jfrog_oidc_audience") == "" {
+				return fmt.Errorf("Google workload identity requires jfrog_oidc_provider_name and jfrog_oidc_audience")
+			}
+			if config.TokenAttributes == nil {
+				return fmt.Errorf("Google workload identity requires tokenAttributes")
+			}
+			if GetEnvVarValue(config.Env, "google_sts_audience") == "" || config.TokenAttributes.ServiceAccountTokenAudience == "" {
+				return fmt.Errorf("Google workload identity requires google_sts_audience and serviceAccountTokenAudience")
+			}
+			if !config.TokenAttributes.RequireServiceAccount ||
+				!slices.Contains(config.TokenAttributes.RequiredServiceAccountAnnotationKeys, GoogleServiceAccountAnnotation) {
+				return fmt.Errorf("Google workload identity requires a service account and the iam.gke.io/gcp-service-account annotation")
+			}
+			return nil
+		}
 		if GetEnvVarValue(config.Env, "google_service_account_email") == "" || GetEnvVarValue(config.Env, "jfrog_oidc_provider_name") == "" || GetEnvVarValue(config.Env, "jfrog_oidc_audience") == "" {
 			return fmt.Errorf("ERROR in JFrog Credentials provider, environment variables missing: google_service_account_email, jfrog_oidc_provider_name, jfrog_oidc_audience")
 		}

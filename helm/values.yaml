@@ -156,6 +156,12 @@ providerConfig:
       enabled: false
       # GCP-specific environment variables
       # google_service_account_email: ""
+      # New opt-in mode: KSA -> Google STS -> Google ID token -> JFrog.
+      # Omit google_auth_method to retain existing node/projected-token behavior.
+      # google_auth_method: "workload_identity"
+      # This mode requires tokenAttributes.enabled and the pulling KSA's GSA annotation.
+      # google_service_account_token_audience: "FLEET_PROJECT_ID.svc.id.goog"
+      # google_sts_audience: "identitynamespace:FLEET_PROJECT_ID.svc.id.goog:IDENTITY_PROVIDER"
       # jfrog_oidc_audience: ""
       # jfrog_oidc_provider_name: ""
     # Azure configuration

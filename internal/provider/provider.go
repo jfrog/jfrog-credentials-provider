@@ -97,6 +97,10 @@ func initializeLoggerAndParseRequest() (*logger.Logger, utils.CredentialProvider
 func getCloudProvider(svc *service.Service, ctx context.Context, logs *logger.Logger) string {
 	cloudProvider := utils.GetEnvs(logs, "cloud_provider", "")
 	logs.Info("cloud_provider from env:" + cloudProvider)
+	if cloudProvider == "" && os.Getenv("google_auth_method") != "" {
+		// Explicit Google authentication must bypass node metadata discovery.
+		return utils.CloudProviderGoogle
+	}
 	if cloudProvider == "" {
 		// if cloud_provider is not set, check if the cloud provider is AWS, Azure, or Google
 		isAWS, errAWS := handlers.CheckIfAWS(svc, ctx)
@@ -330,6 +334,16 @@ func handleAzureAuth(svc *service.Service, ctx context.Context, logs *logger.Log
 }
 
 func handleGoogleAuth(svc *service.Service, ctx context.Context, logs *logger.Logger, artifactoryUrl string, request utils.CredentialProviderRequest) (string, string) {
+	if method := os.Getenv("google_auth_method"); method != "" {
+		if method != utils.GoogleWorkloadIdentity {
+			logs.Exit("Unsupported google_auth_method: "+method, 1)
+		}
+		username, token, err := authenticateGoogleWorkload(svc, ctx, request, artifactoryUrl)
+		if err != nil {
+			logs.Exit("ERROR in Google workload authentication: "+err.Error(), 1)
+		}
+		return username, token
+	}
 	// get required env variables
 	googleServiceAccountEmail := utils.GetEnvs(logs, "google_service_account_email", "")
 	jfrogOidcProviderAudience := utils.GetEnvs(logs, "jfrog_oidc_audience", "")
@@ -361,6 +375,29 @@ func handleGoogleAuth(svc *service.Service, ctx context.Context, logs *logger.Lo
 		logs.Exit("ERROR in JFrog Credentials provider, error in createArtifactoryToken :"+err.Error(), 1)
 	}
 	return rtUsername, rtToken
+}
+
+func authenticateGoogleWorkload(svc *service.Service, ctx context.Context, request utils.CredentialProviderRequest, artifactoryURL string) (string, string, error) {
+	audience := os.Getenv("jfrog_oidc_audience")
+	providerName := os.Getenv("jfrog_oidc_provider_name")
+	if audience == "" || providerName == "" {
+		return "", "", fmt.Errorf("jfrog_oidc_audience and jfrog_oidc_provider_name are required")
+	}
+	serviceAccount := request.ServiceAccountAnnotations[utils.GoogleServiceAccountAnnotation]
+	token, err := handlers.GetGoogleWorkloadOIDCToken(svc, ctx, request.ServiceAccountToken, os.Getenv("google_sts_audience"), serviceAccount, audience)
+	if err != nil {
+		return "", "", err
+	}
+	username, registryToken, err := handlers.ExchangeOidcArtifactoryToken(svc, ctx, token, artifactoryURL, providerName, audience)
+	if err != nil {
+		// The shared exchange helper includes response bodies in errors. Avoid
+		// logging a body that could echo the Google ID token in this new mode.
+		return "", "", fmt.Errorf("JFrog workload identity exchange failed; check the OIDC provider and identity mapping")
+	}
+	if username == "" || registryToken == "" {
+		return "", "", fmt.Errorf("JFrog workload identity exchange returned empty credentials")
+	}
+	return username, registryToken, nil
 }
 
 func generateAndOutputResponse(logs *logger.Logger, request utils.CredentialProviderRequest, rtUsername, rtToken string) {

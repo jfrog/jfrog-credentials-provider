@@ -1,5 +1,7 @@
 # 🔵 GCP GKE Setup Guide
 
+For the opt-in **Google Workload Identity Federation mode** (including Anthos / Google Distributed Cloud on VMware or bare metal with a private Kubernetes issuer), see [GCP Workload Identity Federation](./GCP-WORKLOAD-IDENTITY.md). Set `google_auth_method: workload_identity` to use it. Omitting this setting preserves the existing Option A and Option B behavior below.
+
 This guide walks you through setting up the JFrog Kubelet Credential Provider on Google Cloud Platform (GCP) Google Kubernetes Engine (GKE) from scratch.
 
 ## 📋 Overview

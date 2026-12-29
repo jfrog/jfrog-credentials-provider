@@ -1,0 +1,36 @@
+providerConfig:
+  - name: jfrog-credentials-provider
+    artifactoryUrl: "<artifactory-url>"
+    matchImages:
+      - "*.<test.your-org.domain.io>"
+    defaultCacheDuration: 15m
+    tokenAttributes:
+      enabled: true
+    gcp:
+      google_auth_method: "workload_identity"
+      enabled: true
+      # KSA token audience and STS exchange audience are distinct.
+      google_service_account_token_audience: "<fleet-project-id>.svc.id.goog"
+      google_sts_audience: "identitynamespace:<fleet-project-id>.svc.id.goog:<membership-authority-identity-provider>"
+      jfrog_oidc_audience: "artifactory"
+      jfrog_oidc_provider_name: "<jfrog-oidc-provider-name>"
+
+rbac:
+  create: true
+
+# These annotations configure the installer SA only. Every pulling workload must
+# use its own annotated KSA; its GSA determines the Artifactory permissions.
+serviceAccount:
+  create: true
+  annotations:
+    "iam.gke.io/gcp-service-account": "<google-service-account-email>"
+
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: credentialsProviderEnabled
+              operator: In
+              values:
+                - "true"
