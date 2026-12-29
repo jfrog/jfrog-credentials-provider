@@ -24,7 +24,6 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"strings"
 )
 
 // createRequestJson creates a JSON request for the credential provider using the given Artifactory URL.
@@ -36,9 +35,12 @@ func createRequestJson(logs *logger.Logger, artifactoryUrl string, request utils
 		Image:      artifactoryUrl,
 	}
 
-	if request.ServiceAccountAnnotations["JFrogExchange"] == "true" &&
+	googleWorkload := os.Getenv("google_auth_method") == utils.GoogleWorkloadIdentity &&
+		request.ServiceAccountAnnotations[utils.GoogleServiceAccountAnnotation] != ""
+	legacyExchange := request.ServiceAccountAnnotations["JFrogExchange"] == "true" &&
 		(request.ServiceAccountAnnotations["eks.amazonaws.com/role-arn"] != "" ||
-			request.ServiceAccountAnnotations["azure.workload.identity/client-id"] != "") {
+			request.ServiceAccountAnnotations["azure.workload.identity/client-id"] != "")
+	if googleWorkload || legacyExchange {
 		jsonReq.ServiceAccountToken = request.ServiceAccountToken
 		jsonReq.ServiceAccountAnnotations = request.ServiceAccountAnnotations
 	}
@@ -54,14 +56,12 @@ func createRequestJson(logs *logger.Logger, artifactoryUrl string, request utils
 
 // fetchArtifactoryAuth runs the new binary with the given request and environment, returning the parsed response.
 func fetchArtifactoryAuth(ctx context.Context, client *http.Client, logs *logger.Logger, newBinaryPath string, kubeletPluginRequest []byte) (utils.CredentialProviderResponse, error) {
-	logs.Info("Validating new binary with request JSON: " + string(kubeletPluginRequest))
+	// The request may contain a projected service account token.
+	logs.Info("Validating new credential provider binary")
 
 	os.Chmod(newBinaryPath, 0755)
 	cmd := exec.Command(newBinaryPath)
-	cmd.Stdin = strings.NewReader(string(kubeletPluginRequest))
-
-	cmd.Env = os.Environ()
-	logs.Info("Validating new binary with following environment variables: " + strings.Join(cmd.Env, " "))
+	cmd.Stdin = bytes.NewReader(kubeletPluginRequest)
 
 	var stdoutBuf, stderrBuf bytes.Buffer
 	cmd.Stdout = &stdoutBuf

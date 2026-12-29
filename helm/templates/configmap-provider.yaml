@@ -36,7 +36,9 @@ data:
         - azure.workload.identity/client-id
     {{- else if and .tokenAttributes .tokenAttributes.enabled (eq $cloudProvider "gcp") }}
     tokenAttributes:
-      {{- if .gcp.jfrog_oidc_audience }}
+      {{- if eq (.gcp.google_auth_method | default "") "workload_identity" }}
+      serviceAccountTokenAudience: {{ required "GCP workload_identity requires gcp.google_service_account_token_audience" .gcp.google_service_account_token_audience | quote }}
+      {{- else if .gcp.jfrog_oidc_audience }}
       serviceAccountTokenAudience: {{ .gcp.jfrog_oidc_audience }}
       {{- else}}
       serviceAccountTokenAudience: "artifactory"
@@ -45,7 +47,9 @@ data:
       requireServiceAccount: {{ .tokenAttributes.requireServiceAccount | default true }}
       requiredServiceAccountAnnotationKeys:
         - iam.gke.io/gcp-service-account
+      {{- if ne (.gcp.google_auth_method | default "") "workload_identity" }}
         - JFrogExchange
+      {{- end }}
     {{- end }}
     {{- if eq $cloudProvider "aws" }}
     {{- include "jfrog-credential-provider.awsEnvYaml" (dict "item" . "Values" $.Values "Root" $) | nindent 4 }}
@@ -55,8 +59,24 @@ data:
       value: "google"
     - name: artifactory_url
       value: "{{ .artifactoryUrl }}"
+    {{- if .gcp.google_auth_method }}
+    {{- if ne .gcp.google_auth_method "workload_identity" }}
+    {{- fail "gcp.google_auth_method must be workload_identity or omitted" }}
+    {{- end }}
+    {{- if not (and .tokenAttributes .tokenAttributes.enabled) }}
+    {{- fail "GCP workload_identity requires tokenAttributes.enabled" }}
+    {{- end }}
+    - name: google_auth_method
+      value: "workload_identity"
+    - name: google_sts_audience
+      value: {{ required "GCP workload_identity requires gcp.google_sts_audience" .gcp.google_sts_audience | quote }}
+    {{- if not (and .gcp.jfrog_oidc_provider_name .gcp.jfrog_oidc_audience) }}
+    {{- fail "GCP workload_identity requires gcp.jfrog_oidc_provider_name and gcp.jfrog_oidc_audience" }}
+    {{- end }}
+    {{- else }}
     - name: google_service_account_email
       value: "{{ .gcp.google_service_account_email }}"
+    {{- end }}
     - name: jfrog_oidc_audience
       value: "{{ .gcp.jfrog_oidc_audience }}"
     - name: jfrog_oidc_provider_name

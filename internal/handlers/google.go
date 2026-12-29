@@ -22,6 +22,7 @@ import (
 	"io"
 	service "jfrog-credential-provider/internal"
 	"net/http"
+	"net/url"
 	"strings"
 )
 
@@ -53,11 +54,7 @@ func GetGoogleOIDCToken(s *service.Service, ctx context.Context,
 		return "", err
 	}
 
-	oidcToken, err := getServiceAccountOidcToken(s, ctx, token, google_service_account_email, audience)
-	if err != nil {
-		return "", err
-	}
-	return oidcToken, nil
+	return getServiceAccountOidcToken(s, ctx, token, google_service_account_email, audience)
 }
 
 func getGoogleServiceAccountToken(s *service.Service, ctx context.Context,
@@ -97,57 +94,37 @@ func getGoogleServiceAccountToken(s *service.Service, ctx context.Context,
 	return tokenResult.Token, nil
 }
 
-func getServiceAccountOidcToken(s *service.Service, ctx context.Context,
-	token string, google_service_account_email string, audience string) (string, error) {
-	// get oidc token
-	oidcUrl := strings.Replace(GOOGLE_OIDC_TOKEN_URL, "$serviceaccount", google_service_account_email, 1)
-	s.Logger.Info("oidcUrl :" + oidcUrl)
-
-	requestData := GoogleOidcRequest{
-		Audience:     audience,
-		IncludeEmail: true,
-	}
-	tokenRequestBody, err := json.Marshal(requestData)
+func getServiceAccountOidcToken(s *service.Service, ctx context.Context, token, serviceAccount, audience string) (string, error) {
+	endpoint := strings.Replace(GOOGLE_OIDC_TOKEN_URL, "$serviceaccount", url.PathEscape(serviceAccount), 1)
+	body, err := json.Marshal(GoogleOidcRequest{Audience: audience, IncludeEmail: true})
 	if err != nil {
-		return "", fmt.Errorf("error marshaling request: %v", err)
+		return "", fmt.Errorf("marshal Google ID token request: %w", err)
 	}
-
-	req, err := http.NewRequestWithContext(ctx, "POST", oidcUrl, bytes.NewBuffer(tokenRequestBody))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return "", fmt.Errorf("error creating request: %v", err)
+		return "", fmt.Errorf("create Google ID token request: %w", err)
 	}
-	// Add headers
-	req.Header.Add("Content-Type", "application/json")
-	req.Header.Add("Accept", "application/json")
-	req.Header.Add("Authorization", fmt.Sprintf("Bearer %s", token))
-
-	oidcRequestResponse, err := s.Client.Do(req)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := s.Client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("error sending google oidc token request: %v", err)
+		return "", fmt.Errorf("request Google ID token: %w", err)
 	}
-	defer func(Body io.ReadCloser) {
-		err := Body.Close()
-		if err != nil {
-			s.Logger.Error("Could not close response body: " + err.Error())
-		}
-	}(oidcRequestResponse.Body)
+	defer resp.Body.Close()
 
-	if oidcRequestResponse.StatusCode != http.StatusOK {
-		oidcResponseBody, err := io.ReadAll(oidcRequestResponse.Body)
-		if err != nil {
-			s.Logger.Error("could not parse oidc response body: " + err.Error())
-		}
-		errMessage := fmt.Sprintf("Error getting google oidc token, token creation to %s returned %d response body %s, this might be related to missing binding of role roles/iam.serviceAccountOpenIdTokenCreator to Service Account %s",
-			oidcUrl, oidcRequestResponse.StatusCode, string(oidcResponseBody), google_service_account_email)
-		return "", fmt.Errorf("%s", errMessage)
+	// Error bodies can echo credentials.
+	if resp.StatusCode == http.StatusForbidden {
+		return "", fmt.Errorf("Google ID token creation returned status 403: check iam.serviceAccounts.getOpenIdToken on the target service account")
 	}
-
-	myResponse := &GoogleOidcResult{}
-	err = json.NewDecoder(oidcRequestResponse.Body).Decode(myResponse)
-	if err != nil {
-		return "", fmt.Errorf("error reading google oidc response")
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("Google ID token creation returned status %d", resp.StatusCode)
 	}
-	return myResponse.Token, nil
+	var result GoogleOidcResult
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&result); err != nil || result.Token == "" {
+		return "", fmt.Errorf("invalid Google ID token response")
+	}
+	return result.Token, nil
 }
 
 func CheckIfGoogle(s *service.Service, ctx context.Context) (bool, error) {
